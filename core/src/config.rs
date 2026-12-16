@@ -25,7 +25,9 @@ impl Config {
     pub fn load() -> Result<Self> {
         let path = config_path()?;
         let mut cfg: Config = match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("bad config: {}", path.display()))?,
+            Ok(text) => {
+                toml::from_str(&text).with_context(|| format!("bad config: {}", path.display()))?
+            }
             Err(_) => Config::default(),
         };
         if let Ok(id) = std::env::var("RIFFLE_CLIENT_ID") {

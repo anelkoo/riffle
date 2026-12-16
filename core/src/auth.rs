@@ -72,10 +72,20 @@ async fn login(spotify: &mut AuthCodePkceSpotify) -> Result<()> {
     BufReader::new(&stream).read_line(&mut line)?;
     let path = line.split_whitespace().nth(1).unwrap_or("");
     let code = spotify.parse_response_code(&format!("http://127.0.0.1:8888{path}"));
-    let body = if code.is_some() { "Logged in. You can close this tab." } else { "Login failed." };
-    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;
+    let body = if code.is_some() {
+        "Logged in. You can close this tab."
+    } else {
+        "Login failed."
+    };
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
 
-    let Some(code) = code else { bail!("login failed: no code in callback ({path})") };
+    let Some(code) = code else {
+        bail!("login failed: no code in callback ({path})")
+    };
     spotify.request_token(&code).await?;
     Ok(())
 }

@@ -6,6 +6,17 @@ Riffle browses your library and remote-controls a Spotify app that is already op
 
 Status: early setup. See [PLAN.md](PLAN.md) for the roadmap.
 
+## Desktop app (GUI)
+
+```
+cd gui
+npm install
+npm run tauri dev      # run
+npm run tauri build    # installer in target/release/bundle
+```
+
+It uses the same login and config as the terminal app, so run `riffle-tui setup <client-id>` once first.
+
 ## Build
 
 ```

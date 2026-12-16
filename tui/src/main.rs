@@ -7,7 +7,10 @@ use ratatui::style::Color;
 use riffle_core::{api, auth, config::Config};
 
 #[derive(Parser)]
-#[command(name = "riffle", about = "Unofficial Spotify client. Run without a command to open the app.")]
+#[command(
+    name = "riffle",
+    about = "Unofficial Spotify client. Run without a command to open the app."
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -30,7 +33,11 @@ async fn main() -> Result<()> {
     match Cli::parse().cmd {
         None => {
             let cfg = Config::load()?;
-            let accent = cfg.accent.as_deref().and_then(|c| c.parse().ok()).unwrap_or(Color::Cyan);
+            let accent = cfg
+                .accent
+                .as_deref()
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(Color::Cyan);
             let s = auth::connect(&cfg).await?;
             app::run(s, accent).await?;
         }

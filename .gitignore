@@ -1,3 +1,7 @@
 target/
 .env
 *.cache
+
+/gui/node_modules
+/gui/build
+/gui/.svelte-kit

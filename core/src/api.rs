@@ -4,16 +4,19 @@
 use anyhow::{Result, bail};
 use futures::TryStreamExt;
 use rspotify::model::{
-    AlbumId, Device, FullTrack, LibraryId, SimplifiedTrack, UserId, Offset, PlayContextId, PlayableId, PlayableItem, PlaylistId, RepeatState,
-    SearchResult, SearchType, SimplifiedPlaylist, TimeRange, TrackId,
+    AlbumId, Device, FullTrack, LibraryId, Offset, PlayContextId, PlayableId, PlayableItem,
+    PlaylistId, RepeatState, SearchResult, SearchType, SimplifiedPlaylist, SimplifiedTrack,
+    TimeRange, TrackId, UserId,
 };
 use rspotify::{AuthCodePkceSpotify, prelude::*};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Track {
     pub name: String,
     /// spotify:album:... of the song's album, if known.
     pub album_uri: Option<String>,
+    /// Album cover URL (smallest image that is at least 64 px), if known.
+    pub image: Option<String>,
     pub artists: String,
     pub album: String,
     pub uri: String,
@@ -24,8 +27,21 @@ impl From<FullTrack> for Track {
     fn from(t: FullTrack) -> Self {
         Track {
             album_uri: t.album.id.as_ref().map(|id| id.uri()),
+            image: t
+                .album
+                .images
+                .iter()
+                .rev()
+                .find(|i| i.width.unwrap_or(0) >= 64)
+                .or(t.album.images.first())
+                .map(|i| i.url.clone()),
             uri: t.id.map(|id| id.uri()).unwrap_or_default(),
-            artists: t.artists.into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "),
+            artists: t
+                .artists
+                .into_iter()
+                .map(|a| a.name)
+                .collect::<Vec<_>>()
+                .join(", "),
             album: t.album.name,
             duration_ms: t.duration.num_milliseconds() as u32,
             name: t.name,
@@ -33,7 +49,7 @@ impl From<FullTrack> for Track {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct NowPlaying {
     pub track: Option<Track>,
     pub is_playing: bool,
@@ -80,7 +96,10 @@ pub async fn search_tracks(s: &AuthCodePkceSpotify, q: &str) -> Result<Vec<Track
 async fn search_pages(s: &AuthCodePkceSpotify, q: &str, pages: u32) -> Result<Vec<Track>> {
     let mut out = vec![];
     for page in 0..pages {
-        let SearchResult::Tracks(p) = s.search(q, SearchType::Track, None, None, Some(10), Some(page * 10)).await? else {
+        let SearchResult::Tracks(p) = s
+            .search(q, SearchType::Track, None, None, Some(10), Some(page * 10))
+            .await?
+        else {
             break;
         };
         let last = p.next.is_none();
@@ -102,7 +121,10 @@ pub async fn now_playing(s: &AuthCodePkceSpotify) -> Result<Option<NowPlaying>> 
             _ => None,
         },
         is_playing: ctx.is_playing,
-        progress_ms: ctx.progress.map(|p| p.num_milliseconds() as u32).unwrap_or(0),
+        progress_ms: ctx
+            .progress
+            .map(|p| p.num_milliseconds() as u32)
+            .unwrap_or(0),
         device: ctx.device.name,
         volume: ctx.device.volume_percent,
         shuffle: ctx.shuffle_state,
@@ -133,7 +155,11 @@ fn pick_device(devices: Vec<Device>) -> Option<String> {
 }
 
 /// Plays `track_uri` inside a playlist or album, so next/previous follow it.
-pub async fn play_in_context(s: &AuthCodePkceSpotify, context: PlayContextId<'_>, track_uri: &str) -> Result<()> {
+pub async fn play_in_context(
+    s: &AuthCodePkceSpotify,
+    context: PlayContextId<'_>,
+    track_uri: &str,
+) -> Result<()> {
     let dev = target_device(s).await?;
     s.start_context_playback(
         context,
@@ -155,7 +181,8 @@ pub async fn play_tracks(s: &AuthCodePkceSpotify, uris: &[String], start: usize)
         .filter_map(|u| TrackId::from_uri(u).ok().map(PlayableId::Track))
         .collect();
     let offset = Offset::Uri(uris[start].clone());
-    s.start_uris_playback(ids, Some(&dev), Some(offset), None).await?;
+    s.start_uris_playback(ids, Some(&dev), Some(offset), None)
+        .await?;
     Ok(())
 }
 
@@ -178,7 +205,8 @@ pub async fn previous(s: &AuthCodePkceSpotify) -> Result<()> {
 }
 
 pub async fn set_volume(s: &AuthCodePkceSpotify, percent: u8) -> Result<()> {
-    Ok(s.volume(percent.min(100), Some(&target_device(s).await?)).await?)
+    Ok(s.volume(percent.min(100), Some(&target_device(s).await?))
+        .await?)
 }
 
 pub async fn set_shuffle(s: &AuthCodePkceSpotify, on: bool) -> Result<()> {
@@ -202,7 +230,9 @@ pub async fn recently_played(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
 
 /// Your 50 most played songs of the last 6 months.
 pub async fn top_tracks(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
-    let page = s.current_user_top_tracks_manual(Some(TimeRange::MediumTerm), Some(50), None).await?;
+    let page = s
+        .current_user_top_tracks_manual(Some(TimeRange::MediumTerm), Some(50), None)
+        .await?;
     Ok(page.items.into_iter().map(Into::into).collect())
 }
 
@@ -220,13 +250,21 @@ pub async fn queue(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
 
 pub async fn add_to_queue(s: &AuthCodePkceSpotify, uri: &str) -> Result<()> {
     let dev = target_device(s).await?;
-    Ok(s.add_item_to_queue(PlayableId::Track(track_id(uri)?), Some(&dev)).await?)
+    Ok(
+        s.add_item_to_queue(PlayableId::Track(track_id(uri)?), Some(&dev))
+            .await?,
+    )
 }
 
 /// Likes the song, or removes the like if it is already liked. Returns the new state.
 pub async fn toggle_like(s: &AuthCodePkceSpotify, uri: &str) -> Result<bool> {
     let id = LibraryId::Track(track_id(uri)?);
-    let liked = s.library_contains([id.clone()]).await?.first().copied().unwrap_or(false);
+    let liked = s
+        .library_contains([id.clone()])
+        .await?
+        .first()
+        .copied()
+        .unwrap_or(false);
     if liked {
         s.library_remove([id]).await?;
     } else {
@@ -235,8 +273,13 @@ pub async fn toggle_like(s: &AuthCodePkceSpotify, uri: &str) -> Result<bool> {
     Ok(!liked)
 }
 
-pub async fn add_to_playlist(s: &AuthCodePkceSpotify, playlist: PlaylistId<'_>, uri: &str) -> Result<()> {
-    s.playlist_add_items(playlist, [PlayableId::Track(track_id(uri)?)], None).await?;
+pub async fn add_to_playlist(
+    s: &AuthCodePkceSpotify,
+    playlist: PlaylistId<'_>,
+    uri: &str,
+) -> Result<()> {
+    s.playlist_add_items(playlist, [PlayableId::Track(track_id(uri)?)], None)
+        .await?;
     Ok(())
 }
 
@@ -250,7 +293,11 @@ pub async fn transfer(s: &AuthCodePkceSpotify, device_id: &str) -> Result<()> {
 }
 
 /// Tracks of an album, in album order.
-pub async fn album_tracks(s: &AuthCodePkceSpotify, album_uri: &str, album_name: &str) -> Result<Vec<Track>> {
+pub async fn album_tracks(
+    s: &AuthCodePkceSpotify,
+    album_uri: &str,
+    album_name: &str,
+) -> Result<Vec<Track>> {
     let id = AlbumId::from_uri(album_uri)?;
     let items: Vec<SimplifiedTrack> = s.album_track(id.clone(), None).try_collect().await?;
     Ok(items
@@ -258,7 +305,13 @@ pub async fn album_tracks(s: &AuthCodePkceSpotify, album_uri: &str, album_name: 
         .map(|t| Track {
             name: t.name,
             album_uri: Some(id.uri()),
-            artists: t.artists.into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "),
+            image: None,
+            artists: t
+                .artists
+                .into_iter()
+                .map(|a| a.name)
+                .collect::<Vec<_>>()
+                .join(", "),
             album: album_name.to_string(),
             uri: t.id.map(|i| i.uri()).unwrap_or_default(),
             duration_ms: t.duration.num_milliseconds() as u32,
@@ -283,14 +336,20 @@ pub async fn cycle_repeat(s: &AuthCodePkceSpotify, now: RepeatState) -> Result<R
     Ok(next)
 }
 
-pub async fn remove_from_playlist(s: &AuthCodePkceSpotify, playlist: PlaylistId<'_>, uri: &str) -> Result<()> {
-    s.playlist_remove_all_occurrences_of_items(playlist, [PlayableId::Track(track_id(uri)?)], None).await?;
+pub async fn remove_from_playlist(
+    s: &AuthCodePkceSpotify,
+    playlist: PlaylistId<'_>,
+    uri: &str,
+) -> Result<()> {
+    s.playlist_remove_all_occurrences_of_items(playlist, [PlayableId::Track(track_id(uri)?)], None)
+        .await?;
     Ok(())
 }
 
 /// Creates a private playlist.
 pub async fn create_playlist(s: &AuthCodePkceSpotify, name: &str) -> Result<()> {
     let me = s.me().await?;
-    s.user_playlist_create(UserId::from_id(me.id.id())?, name, Some(false), None, None).await?;
+    s.user_playlist_create(UserId::from_id(me.id.id())?, name, Some(false), None, None)
+        .await?;
     Ok(())
 }
