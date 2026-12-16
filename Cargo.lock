@@ -1978,6 +1978,7 @@ dependencies = [
  "futures",
  "rspotify",
  "serde",
+ "tokio",
  "toml",
  "webbrowser",
 ]

@@ -1,6 +1,8 @@
 //! Drawing. Layout: header, library | tracks, now-playing bar, status line.
 
 use crate::app::{App, FIXED_ROWS, Focus, Popup};
+use riffle_core::RepeatState;
+use std::sync::OnceLock;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -9,7 +11,12 @@ use ratatui::widgets::{
     Block, BorderType, Cell, Clear, LineGauge, List, ListItem, Paragraph, Row, Table, Wrap,
 };
 
-const ACCENT: Color = Color::Cyan;
+/// Accent color from the config, cyan if not set.
+pub static ACCENT: OnceLock<Color> = OnceLock::new();
+
+fn accent() -> Color {
+    *ACCENT.get().unwrap_or(&Color::Cyan)
+}
 const DIM: Color = Color::DarkGray;
 
 fn mmss(ms: u32) -> String {
@@ -18,7 +25,7 @@ fn mmss(ms: u32) -> String {
 }
 
 fn pane(title: &str, focused: bool) -> Block<'_> {
-    let color = if focused { ACCENT } else { DIM };
+    let color = if focused { accent() } else { DIM };
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(color))
@@ -48,7 +55,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(Paragraph::new(keys), status);
 
     match &app.popup {
-        Popup::Search(text) => draw_search(f, text),
+        Popup::Input(kind, text) => draw_input(f, kind.title(), text),
+        Popup::ConfirmRemove { name, .. } => {
+            let area = centered(f.area(), 60, 4);
+            f.render_widget(Clear, area);
+            let text = vec![Line::from(format!(" Remove \"{name}\" from this playlist?")), Line::from(" y = yes, any other key = no").fg(DIM)];
+            f.render_widget(Paragraph::new(text).block(pane("Remove song", true)), area);
+        }
         Popup::Help => draw_help(f),
         Popup::Queue(q) => draw_queue(f, q),
         Popup::None | Popup::Pick(_) => {}
@@ -90,7 +103,7 @@ fn draw_queue(f: &mut Frame, q: &[riffle_core::api::Track]) {
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let device = app.now.as_ref().map(|n| format!("  on {}", n.device)).unwrap_or_default();
     let line = Line::from(vec![
-        Span::styled(" RIFFLE ", Style::new().fg(Color::Black).bg(ACCENT).bold()),
+        Span::styled(" RIFFLE ", Style::new().fg(Color::Black).bg(accent()).bold()),
         Span::raw("  "),
         Span::styled(app.user.clone(), Style::new().bold()),
         Span::styled(device, Style::new().fg(DIM)),
@@ -120,7 +133,7 @@ fn draw_library(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn highlight(focused: bool) -> Style {
     if focused {
-        Style::new().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+        Style::new().fg(Color::Black).bg(accent()).add_modifier(Modifier::BOLD)
     } else {
         Style::new().add_modifier(Modifier::REVERSED)
     }
@@ -130,7 +143,10 @@ fn draw_tracks(f: &mut Frame, app: &mut App, area: Rect) {
     app.tracks_area = area;
     let focused = app.focus == Focus::Tracks;
     let playing_uri = app.now.as_ref().and_then(|n| n.track.as_ref()).map(|t| t.uri.as_str());
-    let title = if app.loading { format!("{} (loading...)", app.title) } else { app.title.clone() };
+    let mut title = if app.loading { format!("{} (loading...)", app.title) } else { app.title.clone() };
+    if !app.filter.is_empty() {
+        title = format!("{title}  [filter: {}]", app.filter);
+    }
 
     let rows = app.tracks.iter().enumerate().map(|(i, t)| {
         let is_current = Some(t.uri.as_str()) == playing_uri;
@@ -142,7 +158,7 @@ fn draw_tracks(f: &mut Frame, app: &mut App, area: Rect) {
             Cell::from(t.album.clone()),
             Cell::from(mmss(t.duration_ms)),
         ]);
-        if is_current { row.style(Style::new().fg(ACCENT).bold()) } else { row }
+        if is_current { row.style(Style::new().fg(accent()).bold()) } else { row }
     });
     let table = Table::new(
         rows,
@@ -161,17 +177,19 @@ fn draw_tracks(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(table, area, &mut app.table);
 }
 
-fn draw_player(f: &mut Frame, app: &App, area: Rect) {
+fn draw_player(f: &mut Frame, app: &mut App, area: Rect) {
     let block = pane("Now Playing", false);
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    let Some(now) = &app.now else {
-        let hint = "Nothing playing. Open Spotify on this PC or your phone, then press Enter on a song.";
+    app.bar_area = Rect::default();
+    let Some(now) = app.now.clone() else {
+        let hint = "Nothing playing. Press Enter on a song (Riffle starts Spotify in the background if needed).";
         f.render_widget(Paragraph::new(hint).fg(DIM).wrap(Wrap { trim: true }), inner);
         return;
     };
     let [info, bar] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    app.bar_area = bar;
 
     let (name, artists, dur) = match &now.track {
         Some(t) => (t.name.clone(), t.artists.clone(), t.duration_ms),
@@ -181,11 +199,15 @@ fn draw_player(f: &mut Frame, app: &App, area: Rect) {
     let flags = format!(
         "{}{}vol {}%",
         if now.shuffle { "shuffle  " } else { "" },
-        if now.repeat { "repeat  " } else { "" },
+        match now.repeat {
+            RepeatState::Off => "",
+            RepeatState::Context => "repeat  ",
+            RepeatState::Track => "repeat one  ",
+        },
         now.volume.map(|v| v.to_string()).unwrap_or("-".into()),
     );
     let left = Line::from(vec![
-        Span::styled(icon, Style::new().fg(ACCENT)),
+        Span::styled(icon, Style::new().fg(accent())),
         Span::styled(name, Style::new().bold()),
         Span::styled(format!("  {artists}"), Style::new().fg(DIM)),
     ]);
@@ -197,7 +219,7 @@ fn draw_player(f: &mut Frame, app: &App, area: Rect) {
     let gauge = LineGauge::default()
         .ratio(ratio)
         .label(format!("{} / {}", mmss(progress), mmss(dur)))
-        .filled_style(Style::new().fg(ACCENT))
+        .filled_style(Style::new().fg(accent()))
         .unfilled_style(Style::new().fg(DIM));
     f.render_widget(gauge, bar);
 }
@@ -208,11 +230,11 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
-fn draw_search(f: &mut Frame, text: &str) {
+fn draw_input(f: &mut Frame, title: &str, text: &str) {
     let area = centered(f.area(), 60, 3);
     f.render_widget(Clear, area);
-    let input = Paragraph::new(Line::from(vec![Span::raw(text.to_string()), Span::styled("█", Style::new().fg(ACCENT))]))
-        .block(pane("Search songs (Enter to search, Esc to close)", true));
+    let input = Paragraph::new(Line::from(vec![Span::raw(text.to_string()), Span::styled("█", Style::new().fg(accent()))]))
+        .block(pane(title, true));
     f.render_widget(input, area);
 }
 
@@ -221,12 +243,17 @@ fn draw_help(f: &mut Frame) {
         ("↑ ↓  j k", "move"),
         ("Tab  ← →", "switch pane"),
         ("Enter", "open playlist / play song"),
-        ("Mouse", "click to select, click again to play, wheel to scroll"),
+        ("Mouse", "click: select, again: play; wheel: scroll; bar: seek"),
         ("Space", "play / pause"),
         ("n  b", "next / previous song"),
         ("h  l", "back / forward 10 s"),
         ("+  -", "volume"),
-        ("s", "shuffle on/off"),
+        ("s  r", "shuffle / repeat (off, list, song)"),
+        ("Ctrl+F", "filter this list, Esc clears"),
+        ("o", "open the song's album"),
+        ("i", "more songs by the artist"),
+        ("x", "remove song from playlist"),
+        ("N", "new playlist"),
         ("a", "add song to queue"),
         ("u", "show queue (up next)"),
         ("f", "like / unlike song"),
@@ -238,7 +265,7 @@ fn draw_help(f: &mut Frame) {
     ];
     let lines: Vec<Line> = keys
         .iter()
-        .map(|(k, v)| Line::from(vec![Span::styled(format!("  {k:<10}"), Style::new().fg(ACCENT).bold()), Span::raw(*v)]))
+        .map(|(k, v)| Line::from(vec![Span::styled(format!("  {k:<10}"), Style::new().fg(accent()).bold()), Span::raw(*v)]))
         .chain([Line::raw(""), Line::from("  Press any key to close").fg(DIM)])
         .collect();
     let area = centered(f.area(), 64, lines.len() as u16 + 2);

@@ -26,3 +26,34 @@ cargo run -p riffle-tui -- search daft punk
 ```
 
 The first command that needs Spotify opens the browser to log in. The token is cached, so later runs log in by themselves.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| ↑ ↓ / j k, Tab, ← → | move, switch pane |
+| Enter | open playlist / play song |
+| Space, n, b | play/pause, next, previous |
+| h, l | back / forward 10 s |
+| + -, s, r | volume, shuffle, repeat (off, list, song) |
+| / | search songs |
+| Ctrl+F | filter the open list (Esc clears) |
+| o, i | open the song's album, more songs by the artist |
+| a, u | add to queue, show queue |
+| f | like / unlike |
+| p, x, N | add to playlist, remove from playlist, new playlist |
+| d | choose device |
+| ? , q | help, quit |
+
+Mouse: click to select, click again to play, wheel to scroll, click the progress bar to seek.
+
+If no Spotify app is open, Riffle starts the desktop app minimized in the background.
+
+## Config
+
+`%APPDATA%\riffle\config\config.toml` (Windows) or `~/.config/riffle/config.toml`:
+
+```toml
+client_id = "..."
+accent = "magenta"   # optional: any color name or "#rrggbb"
+```

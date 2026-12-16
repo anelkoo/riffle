@@ -3,6 +3,7 @@ mod ui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use ratatui::style::Color;
 use riffle_core::{api, auth, config::Config};
 
 #[derive(Parser)]
@@ -28,11 +29,15 @@ enum Cmd {
 async fn main() -> Result<()> {
     match Cli::parse().cmd {
         None => {
-            let s = auth::connect(&Config::load()?).await?;
-            app::run(s).await?;
+            let cfg = Config::load()?;
+            let accent = cfg.accent.as_deref().and_then(|c| c.parse().ok()).unwrap_or(Color::Cyan);
+            let s = auth::connect(&cfg).await?;
+            app::run(s, accent).await?;
         }
         Some(Cmd::Setup { client_id }) => {
-            let path = Config { client_id }.save()?;
+            let mut cfg = Config::load().unwrap_or_default();
+            cfg.client_id = client_id;
+            let path = cfg.save()?;
             println!("Saved to {}", path.display());
         }
         Some(Cmd::Login) => {

@@ -7,6 +7,9 @@ use std::path::PathBuf;
 pub struct Config {
     /// Client ID of the app from developer.spotify.com.
     pub client_id: String,
+    /// Accent color of the TUI: a name like "cyan", "magenta", "green" or "#ff8800".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 pub fn dirs() -> Result<ProjectDirs> {

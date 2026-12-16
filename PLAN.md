@@ -100,6 +100,8 @@ Owner first: create an app at developer.spotify.com, redirect URI `http://127.0.
 **Check:** `riffle-tui play <playlist url>` plays music. You can skip songs from your phone.
 
 ### Phase 3: TUI (2 to 3 weeks)
+Done 2026-12-16: library, track table, now-playing bar, search, filter (Ctrl+F), album and artist views, help, mouse (select, play, scroll, seek). Album covers as images are not done.
+
 1. Terminal setup and clean restore on crash (panic hook).
 2. Layout: sidebar (Home, Search, Liked, Albums, Artists, Playlists), main list, now-playing bar at the bottom.
 3. Track list: title, artist, album, length; sort; filter with `/`.
@@ -114,6 +116,7 @@ Owner first: create an app at developer.spotify.com, redirect URI `http://127.0.
 **Check:** use it for a full day instead of the real app. Note anything that annoys you.
 
 ### Phase 4: Extras (1 to 2 weeks)
+Also done: repeat, remove from playlist, new playlist, accent color in config, Spotify desktop app starts in the background when no device is open.
 Done 2026-12-16: queue (`a`, `u`), like (`f`), add to playlist (`p`), device picker (`d`), Recently Played, Top Tracks. Media keys and notifications are handled by the Spotify app itself while Riffle remote-controls it.
 
 1. Playlists: create, rename, add and remove tracks.

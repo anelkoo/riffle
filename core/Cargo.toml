@@ -10,5 +10,6 @@ directories = "6"
 futures = "0.3"
 rspotify = "0.16"
 serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["time"] }
 toml = "1"
 webbrowser = "1"

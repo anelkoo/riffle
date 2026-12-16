@@ -10,9 +10,10 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::{ListState, TableState};
-use riffle_core::Client;
+use riffle_core::{Client, RepeatState};
+use ratatui::style::Color;
 use riffle_core::api::{self, NowPlaying, Track};
-use rspotify::model::{PlaylistId, SimplifiedPlaylist};
+use rspotify::model::{AlbumId, PlayContextId, PlaylistId, SimplifiedPlaylist};
 use rspotify::prelude::Id;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -28,6 +29,8 @@ pub enum Msg {
     Devices(Vec<rspotify::model::Device>),
     Error(String),
     Info(String),
+    /// Reload playlists and the open list after a change.
+    Reload,
 }
 
 /// Where the shown track list came from. Decides how "play" works.
@@ -38,6 +41,8 @@ pub enum Source {
     Recent,
     Top,
     Search,
+    /// spotify:album:... ; plays in album order.
+    Album(String),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -48,7 +53,10 @@ pub enum Focus {
 
 pub enum Popup {
     None,
-    Search(String),
+    /// A one-line text box.
+    Input(InputKind, String),
+    /// Yes/no question before removing a song from a playlist.
+    ConfirmRemove { playlist: PlaylistId<'static>, uri: String, name: String },
     Help,
     Queue(Vec<Track>),
     Pick(Picker),
@@ -63,6 +71,23 @@ pub struct Picker {
     pub state: ListState,
 }
 
+#[derive(PartialEq, Clone, Copy)]
+pub enum InputKind {
+    Search,
+    Filter,
+    NewPlaylist,
+}
+
+impl InputKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            InputKind::Search => "Search songs (Enter search, Esc close)",
+            InputKind::Filter => "Filter this list (Enter keep, Esc clear)",
+            InputKind::NewPlaylist => "Name of the new playlist (Enter create, Esc cancel)",
+        }
+    }
+}
+
 pub enum PickKind {
     /// Add this track URI to the picked playlist.
     AddToPlaylist(String),
@@ -75,7 +100,10 @@ pub struct App {
     pub library: ListState,
     pub source: Option<Source>,
     pub title: String,
+    /// Shown songs (filtered); `all_tracks` keeps the full list.
     pub tracks: Vec<Track>,
+    pub all_tracks: Vec<Track>,
+    pub filter: String,
     pub table: TableState,
     pub now: Option<NowPlaying>,
     pub focus: Focus,
@@ -85,6 +113,7 @@ pub struct App {
     /// Screen areas from the last draw, for mouse clicks.
     pub library_area: Rect,
     pub tracks_area: Rect,
+    pub bar_area: Rect,
     quit: bool,
 }
 
@@ -100,6 +129,8 @@ impl App {
             source: None,
             title: "Riffle".into(),
             tracks: vec![],
+            all_tracks: vec![],
+            filter: String::new(),
             table: TableState::default(),
             now: None,
             focus: Focus::Library,
@@ -108,12 +139,25 @@ impl App {
             loading: true,
             library_area: Rect::default(),
             tracks_area: Rect::default(),
+            bar_area: Rect::default(),
             quit: false,
         }
     }
 
     pub fn library_len(&self) -> usize {
         self.playlists.len() + FIXED_ROWS.len()
+    }
+
+    /// Shows only songs whose title, artist or album contains the filter text.
+    fn apply_filter(&mut self) {
+        let f = self.filter.to_lowercase();
+        self.tracks = self
+            .all_tracks
+            .iter()
+            .filter(|t| f.is_empty() || [&t.name, &t.artists, &t.album].iter().any(|x| x.to_lowercase().contains(&f)))
+            .cloned()
+            .collect();
+        self.table.select(if self.tracks.is_empty() { None } else { Some(0) });
     }
 
 }
@@ -142,7 +186,7 @@ fn friendly(e: &anyhow::Error) -> String {
     }
 }
 
-pub async fn run(s: Client) -> Result<()> {
+pub async fn run(s: Client, accent: Color) -> Result<()> {
     let (tx, mut rx) = unbounded_channel();
 
     // Keyboard and mouse come from a plain thread, because crossterm's read() blocks.
@@ -171,6 +215,7 @@ pub async fn run(s: Client) -> Result<()> {
 
     let mut term = ratatui::init();
     execute!(std::io::stdout(), EnableMouseCapture)?;
+    let _ = ui::ACCENT.set(accent);
     let mut app = App::new();
     let mut since_poll = 0u32;
 
@@ -195,12 +240,17 @@ pub async fn run(s: Client) -> Result<()> {
             Msg::User(u) => app.user = u,
             Msg::Playlists(p) => app.playlists = p,
             Msg::Tracks { source, title, tracks } => {
-                app.status = format!("{} tracks", tracks.len());
+                app.status = format!("{} songs", tracks.len());
                 app.source = Some(source);
                 app.title = title;
-                app.tracks = tracks;
-                app.table.select(Some(0));
+                app.all_tracks = tracks;
+                app.filter.clear();
+                app.apply_filter();
                 app.loading = false;
+            }
+            Msg::Reload => {
+                spawn(&tx, &s, |s| async move { Ok(Msg::Playlists(api::playlists(&s).await?)) });
+                open_library_row(&mut app, &tx, &s);
             }
             Msg::Now(n) => app.now = n,
             Msg::Queue(q) => app.popup = Popup::Queue(q),
@@ -281,6 +331,10 @@ fn open_library_row(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client) {
 fn play_selected(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client) {
     let Some(index) = app.table.selected() else { return };
     let Some(track) = app.tracks.get(index) else { return };
+    if track.uri.is_empty() {
+        app.status = "! This song cannot be played".into();
+        return;
+    }
     let name = track.name.clone();
     let uri = track.uri.clone();
     let uris: Vec<String> = app.tracks.iter().map(|t| t.uri.clone()).collect();
@@ -288,7 +342,10 @@ fn play_selected(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client) {
     app.status = format!("Playing {name}...");
     spawn(tx, s, move |s| async move {
         match source {
-            Some(Source::Playlist(id)) => api::play_in_playlist(&s, id, &uri).await?,
+            Some(Source::Playlist(id)) => api::play_in_context(&s, PlayContextId::Playlist(id), &uri).await?,
+            Some(Source::Album(a)) => {
+                api::play_in_context(&s, PlayContextId::Album(AlbumId::from_uri(&a)?), &uri).await?
+            }
             _ => api::play_tracks(&s, &uris, index).await?,
         }
         Ok(Msg::Info(format!("Playing {name}")))
@@ -301,6 +358,7 @@ fn control(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client, key: char) {
     let volume = now.as_ref().and_then(|n| n.volume).unwrap_or(50) as i32;
     let shuffle = now.as_ref().is_some_and(|n| n.shuffle);
     let progress = now.as_ref().map(|n| n.progress_ms as i64).unwrap_or(0);
+    let repeat = now.as_ref().map(|n| n.repeat).unwrap_or(RepeatState::Off);
     if let Some(n) = app.now.as_mut() {
         // Show the change at once; the next poll corrects it if needed.
         match key {
@@ -333,6 +391,11 @@ fn control(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client, key: char) {
                 api::set_shuffle(&s, !shuffle).await?;
                 if shuffle { "Shuffle off" } else { "Shuffle on" }
             }
+            'r' => match api::cycle_repeat(&s, repeat).await? {
+                RepeatState::Off => "Repeat off",
+                RepeatState::Context => "Repeat list",
+                RepeatState::Track => "Repeat this song",
+            },
             'l' | 'h' => {
                 let ms = (progress + if key == 'l' { 10_000 } else { -10_000 }).max(0);
                 api::seek(&s, ms as u32).await?;
@@ -391,25 +454,45 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
             app.popup = Popup::None;
             return;
         }
-        Popup::Search(text) => {
+        Popup::Input(kind, text) => {
+            let kind = *kind;
             match k.code {
-                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Esc => {
+                    if kind == InputKind::Filter {
+                        app.filter.clear();
+                        app.apply_filter();
+                    }
+                    app.popup = Popup::None;
+                }
                 KeyCode::Backspace => {
                     text.pop();
                 }
                 KeyCode::Char(c) => text.push(c),
-                KeyCode::Enter if !text.trim().is_empty() => {
-                    let q = text.trim().to_string();
+                KeyCode::Enter => {
+                    let text = text.trim().to_string();
                     app.popup = Popup::None;
-                    app.focus = Focus::Tracks;
-                    app.loading = true;
-                    app.status = format!("Searching \"{q}\"...");
-                    spawn(tx, s, move |s| async move {
-                        let tracks = api::search_tracks(&s, &q).await?;
-                        Ok(Msg::Tracks { source: Source::Search, title: format!("Search: {q}"), tracks })
-                    });
+                    submit_input(app, kind, text, tx, s);
+                    return;
                 }
                 _ => {}
+            }
+            // Filter updates while typing.
+            if let Popup::Input(InputKind::Filter, text) = &app.popup {
+                app.filter = text.clone();
+                app.apply_filter();
+            }
+            return;
+        }
+        Popup::ConfirmRemove { .. } => {
+            let Popup::ConfirmRemove { playlist, uri, name } = std::mem::replace(&mut app.popup, Popup::None) else {
+                return;
+            };
+            if matches!(k.code, KeyCode::Char('y') | KeyCode::Char('j') | KeyCode::Enter) {
+                app.status = format!("Removing {name}...");
+                spawn(tx, s, move |s| async move {
+                    api::remove_from_playlist(&s, playlist, &uri).await?;
+                    Ok(Msg::Reload)
+                });
             }
             return;
         }
@@ -449,7 +532,43 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
     match k.code {
         KeyCode::Char('q') => app.quit = true,
         KeyCode::Char('?') => app.popup = Popup::Help,
-        KeyCode::Char('/') => app.popup = Popup::Search(String::new()),
+        KeyCode::Char('/') => app.popup = Popup::Input(InputKind::Search, String::new()),
+        KeyCode::Char('f') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+            app.focus = Focus::Tracks;
+            app.popup = Popup::Input(InputKind::Filter, app.filter.clone());
+        }
+        KeyCode::Char('N') => app.popup = Popup::Input(InputKind::NewPlaylist, String::new()),
+        KeyCode::Esc if !app.filter.is_empty() => {
+            app.filter.clear();
+            app.apply_filter();
+        }
+        KeyCode::Char('o') => {
+            let Some(t) = selected_track(app) else { return };
+            let Some(album) = t.album_uri.clone() else { return };
+            app.loading = true;
+            spawn(tx, s, move |s| async move {
+                let tracks = api::album_tracks(&s, &album, &t.album).await?;
+                Ok(Msg::Tracks { source: Source::Album(album), title: format!("Album: {}", t.album), tracks })
+            });
+        }
+        KeyCode::Char('i') => {
+            let Some(t) = selected_track(app) else { return };
+            let artist = t.artists.split(", ").next().unwrap_or_default().to_string();
+            app.loading = true;
+            spawn(tx, s, move |s| async move {
+                let tracks = api::artist_tracks(&s, &artist).await?;
+                Ok(Msg::Tracks { source: Source::Search, title: format!("Artist: {artist}"), tracks })
+            });
+        }
+        KeyCode::Char('x') => {
+            let Some(t) = selected_track(app) else { return };
+            match &app.source {
+                Some(Source::Playlist(pid)) => {
+                    app.popup = Popup::ConfirmRemove { playlist: pid.clone(), uri: t.uri, name: t.name }
+                }
+                _ => app.status = "Songs can only be removed from a playlist".into(),
+            }
+        }
         KeyCode::Tab | KeyCode::BackTab => {
             app.focus = if app.focus == Focus::Library { Focus::Tracks } else { Focus::Library }
         }
@@ -468,7 +587,7 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
             }
             Focus::Tracks => play_selected(app, tx, s),
         },
-        KeyCode::Char(c @ (' ' | 'n' | 'b' | '+' | '-' | 's' | 'l' | 'h')) => control(app, tx, s, c),
+        KeyCode::Char(c @ (' ' | 'n' | 'b' | '+' | '-' | 's' | 'r' | 'l' | 'h')) => control(app, tx, s, c),
         KeyCode::Char('=') => control(app, tx, s, '+'),
         KeyCode::Char('a') => with_selected(app, tx, s, |s, t| async move {
             api::add_to_queue(&s, &t.uri).await?;
@@ -500,11 +619,47 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
     }
 }
 
+fn submit_input(app: &mut App, kind: InputKind, text: String, tx: &UnboundedSender<Msg>, s: &Client) {
+    if text.is_empty() {
+        return;
+    }
+    match kind {
+        InputKind::Filter => app.status = format!("{} of {} songs (Esc clears filter)", app.tracks.len(), app.all_tracks.len()),
+        InputKind::Search => {
+            app.focus = Focus::Tracks;
+            app.loading = true;
+            app.status = format!("Searching \"{text}\"...");
+            spawn(tx, s, move |s| async move {
+                let tracks = api::search_tracks(&s, &text).await?;
+                Ok(Msg::Tracks { source: Source::Search, title: format!("Search: {text}"), tracks })
+            });
+        }
+        InputKind::NewPlaylist => spawn(tx, s, move |s| async move {
+            api::create_playlist(&s, &text).await?;
+            let playlists = api::playlists(&s).await?;
+            Ok(Msg::Playlists(playlists))
+        }),
+    }
+}
+
 fn on_mouse(app: &mut App, m: MouseEvent, tx: &UnboundedSender<Msg>, s: &Client) {
     if !matches!(app.popup, Popup::None) {
         return;
     }
     let pos = Position::new(m.column, m.row);
+    if m.kind == MouseEventKind::Down(MouseButton::Left) && app.bar_area.contains(pos) {
+        let dur = app.now.as_ref().and_then(|n| n.track.as_ref()).map(|t| t.duration_ms).unwrap_or(0);
+        let ratio = (m.column - app.bar_area.x) as f64 / app.bar_area.width.max(1) as f64;
+        let ms = (dur as f64 * ratio) as u32;
+        if let Some(n) = app.now.as_mut() {
+            n.progress_ms = ms;
+        }
+        spawn(tx, s, move |s| async move {
+            api::seek(&s, ms).await?;
+            Ok(Msg::Info("Seek".into()))
+        });
+        return;
+    }
     let pane = if app.library_area.contains(pos) {
         Focus::Library
     } else if app.tracks_area.contains(pos) {
