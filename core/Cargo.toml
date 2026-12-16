@@ -5,14 +5,10 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+chrono = "0.4.46"
 directories = "6"
 futures = "0.3"
 rspotify = "0.16"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 webbrowser = "1"
-librespot-core = "0.8"
-librespot-playback = "0.8"
-librespot-connect = "0.8"
-librespot-oauth = "0.8"
-tokio = { version = "1", features = ["sync", "rt"] }

@@ -1,5 +1,7 @@
 # Riffle: Plan
 
+> **Update 2026-12-16:** Own audio playback with `librespot` does not work for this account. Spotify blocks audio keys for librespot on newer accounts (`error audio key 0 1`, see librespot issue #1649; no fix known). Riffle now **remote-controls the official Spotify app** (desktop, phone or web player) through the Web API instead. Phase 2 below is replaced by that; Spotify must be open somewhere, and control needs Premium.
+
 An unofficial music client for Spotify, written in Rust. One shared core, two front ends: a terminal UI (TUI) and a desktop app (GUI).
 
 Claude writes the code. The owner runs it, tests it and gives feedback. Every phase ends with a check you can do yourself in a few minutes.

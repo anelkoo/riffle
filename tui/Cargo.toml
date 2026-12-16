@@ -6,5 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+ratatui = "0.30"
 riffle-core = { path = "../core" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util"] }
+rspotify = "0.16"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util", "time"] }

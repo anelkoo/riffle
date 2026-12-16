@@ -1,6 +1,8 @@
 # Riffle
 
-Unofficial music client for Spotify in Rust, with a terminal UI and a desktop app. Not affiliated with Spotify. Playback needs a Premium account.
+Unofficial music client for Spotify in Rust, with a terminal UI and a desktop app. Not affiliated with Spotify.
+
+Riffle browses your library and remote-controls a Spotify app that is already open (desktop, phone or web player). Playback control needs Premium.
 
 Status: early setup. See [PLAN.md](PLAN.md) for the roadmap.
 
@@ -18,6 +20,7 @@ cargo run -p riffle-tui
 
 ```
 cargo run -p riffle-tui -- setup <client-id>
+cargo run -p riffle-tui                  # opens the app, ? shows the keys
 cargo run -p riffle-tui -- playlists
 cargo run -p riffle-tui -- search daft punk
 ```
