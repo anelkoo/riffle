@@ -4,8 +4,8 @@
 use anyhow::{Result, bail};
 use futures::TryStreamExt;
 use rspotify::model::{
-    FullTrack, Offset, PlayContextId, PlayableId, PlayableItem, PlaylistId, RepeatState,
-    SearchResult, SearchType, SimplifiedPlaylist, TrackId,
+    Device, FullTrack, LibraryId, Offset, PlayContextId, PlayableId, PlayableItem, PlaylistId, RepeatState,
+    SearchResult, SearchType, SimplifiedPlaylist, TimeRange, TrackId,
 };
 use rspotify::{AuthCodePkceSpotify, prelude::*};
 
@@ -161,4 +161,63 @@ pub async fn set_shuffle(s: &AuthCodePkceSpotify, on: bool) -> Result<()> {
 pub async fn seek(s: &AuthCodePkceSpotify, ms: u32) -> Result<()> {
     let pos = chrono::Duration::milliseconds(ms as i64);
     Ok(s.seek_track(pos, Some(&target_device(s).await?)).await?)
+}
+
+fn track_id(uri: &str) -> Result<TrackId<'static>> {
+    Ok(TrackId::from_uri(uri)?.into_static())
+}
+
+/// Last 50 played songs, newest first.
+pub async fn recently_played(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
+    let page = s.current_user_recently_played(Some(50), None).await?;
+    Ok(page.items.into_iter().map(|h| h.track.into()).collect())
+}
+
+/// Your 50 most played songs of the last 6 months.
+pub async fn top_tracks(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
+    let page = s.current_user_top_tracks_manual(Some(TimeRange::MediumTerm), Some(50), None).await?;
+    Ok(page.items.into_iter().map(Into::into).collect())
+}
+
+/// Songs that play after the current one.
+pub async fn queue(s: &AuthCodePkceSpotify) -> Result<Vec<Track>> {
+    let q = s.current_user_queue().await?;
+    Ok(q.queue
+        .into_iter()
+        .filter_map(|i| match i {
+            PlayableItem::Track(t) => Some(t.into()),
+            _ => None,
+        })
+        .collect())
+}
+
+pub async fn add_to_queue(s: &AuthCodePkceSpotify, uri: &str) -> Result<()> {
+    let dev = target_device(s).await?;
+    Ok(s.add_item_to_queue(PlayableId::Track(track_id(uri)?), Some(&dev)).await?)
+}
+
+/// Likes the song, or removes the like if it is already liked. Returns the new state.
+pub async fn toggle_like(s: &AuthCodePkceSpotify, uri: &str) -> Result<bool> {
+    let id = LibraryId::Track(track_id(uri)?);
+    let liked = s.library_contains([id.clone()]).await?.first().copied().unwrap_or(false);
+    if liked {
+        s.library_remove([id]).await?;
+    } else {
+        s.library_add([id]).await?;
+    }
+    Ok(!liked)
+}
+
+pub async fn add_to_playlist(s: &AuthCodePkceSpotify, playlist: PlaylistId<'_>, uri: &str) -> Result<()> {
+    s.playlist_add_items(playlist, [PlayableId::Track(track_id(uri)?)], None).await?;
+    Ok(())
+}
+
+pub async fn devices(s: &AuthCodePkceSpotify) -> Result<Vec<Device>> {
+    Ok(s.device().await?)
+}
+
+/// Moves playback to another device and keeps it playing.
+pub async fn transfer(s: &AuthCodePkceSpotify, device_id: &str) -> Result<()> {
+    Ok(s.transfer_playback(device_id, Some(true)).await?)
 }

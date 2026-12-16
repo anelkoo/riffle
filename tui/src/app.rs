@@ -13,6 +13,7 @@ use ratatui::widgets::{ListState, TableState};
 use riffle_core::Client;
 use riffle_core::api::{self, NowPlaying, Track};
 use rspotify::model::{PlaylistId, SimplifiedPlaylist};
+use rspotify::prelude::Id;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -23,6 +24,8 @@ pub enum Msg {
     Playlists(Vec<SimplifiedPlaylist>),
     Tracks { source: Source, title: String, tracks: Vec<Track> },
     Now(Option<NowPlaying>),
+    Queue(Vec<Track>),
+    Devices(Vec<rspotify::model::Device>),
     Error(String),
     Info(String),
 }
@@ -32,6 +35,8 @@ pub enum Msg {
 pub enum Source {
     Playlist(PlaylistId<'static>),
     Liked,
+    Recent,
+    Top,
     Search,
 }
 
@@ -45,6 +50,23 @@ pub enum Popup {
     None,
     Search(String),
     Help,
+    Queue(Vec<Track>),
+    Pick(Picker),
+}
+
+/// A list popup to choose one item (a playlist or a device).
+pub struct Picker {
+    pub title: String,
+    pub kind: PickKind,
+    /// (label shown, id used)
+    pub items: Vec<(String, String)>,
+    pub state: ListState,
+}
+
+pub enum PickKind {
+    /// Add this track URI to the picked playlist.
+    AddToPlaylist(String),
+    Device,
 }
 
 pub struct App {
@@ -66,8 +88,8 @@ pub struct App {
     quit: bool,
 }
 
-/// Row 0 of the library list is "Liked Songs", playlists follow.
-pub const LIKED_ROW: usize = 0;
+/// Fixed rows at the top of the library list; playlists follow.
+pub const FIXED_ROWS: [(&str, &str); 3] = [("♥ ", "Liked Songs"), ("◷ ", "Recently Played"), ("★ ", "Top Tracks")];
 
 impl App {
     fn new() -> Self {
@@ -91,7 +113,7 @@ impl App {
     }
 
     pub fn library_len(&self) -> usize {
-        self.playlists.len() + 1
+        self.playlists.len() + FIXED_ROWS.len()
     }
 
 }
@@ -181,6 +203,26 @@ pub async fn run(s: Client) -> Result<()> {
                 app.loading = false;
             }
             Msg::Now(n) => app.now = n,
+            Msg::Queue(q) => app.popup = Popup::Queue(q),
+            Msg::Devices(d) => {
+                let items: Vec<_> = d
+                    .into_iter()
+                    .filter_map(|d| {
+                        let mark = if d.is_active { "  (active)" } else { "" };
+                        Some((format!("{}{mark}", d.name), d.id?))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    app.status = "! No Spotify device found: open Spotify on this PC or your phone".into();
+                } else {
+                    app.popup = Popup::Pick(Picker {
+                        title: "Play on device".into(),
+                        kind: PickKind::Device,
+                        items,
+                        state: ListState::default().with_selected(Some(0)),
+                    });
+                }
+            }
             Msg::Error(e) => {
                 app.status = format!("! {e}");
                 app.loading = false;
@@ -212,11 +254,23 @@ fn open_library_row(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client) {
     let Some(row) = app.library.selected() else { return };
     app.loading = true;
     app.status = "Loading...".into();
-    if row == LIKED_ROW {
-        load_liked(tx, s);
-        return;
+    match row {
+        0 => return load_liked(tx, s),
+        1 => {
+            return spawn(tx, s, |s| async move {
+                let tracks = api::recently_played(&s).await?;
+                Ok(Msg::Tracks { source: Source::Recent, title: "Recently Played".into(), tracks })
+            });
+        }
+        2 => {
+            return spawn(tx, s, |s| async move {
+                let tracks = api::top_tracks(&s).await?;
+                Ok(Msg::Tracks { source: Source::Top, title: "Top Tracks (6 months)".into(), tracks })
+            });
+        }
+        _ => {}
     }
-    let Some(p) = app.playlists.get(row - 1) else { return };
+    let Some(p) = app.playlists.get(row - FIXED_ROWS.len()) else { return };
     let (id, title) = (p.id.clone(), p.name.clone());
     spawn(tx, s, |s| async move {
         let tracks = api::playlist_tracks(&s, id.clone()).await?;
@@ -290,6 +344,26 @@ fn control(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client, key: char) {
     });
 }
 
+/// The song under the cursor in the track table.
+fn selected_track(app: &App) -> Option<Track> {
+    if app.focus != Focus::Tracks {
+        return None;
+    }
+    app.table.selected().and_then(|i| app.tracks.get(i)).cloned()
+}
+
+/// Runs `f` for the selected song, or tells the user to pick one.
+fn with_selected<F, Fut>(app: &mut App, tx: &UnboundedSender<Msg>, s: &Client, f: F)
+where
+    F: FnOnce(Client, Track) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Msg>> + Send,
+{
+    match selected_track(app) {
+        Some(t) => spawn(tx, s, move |s| f(s, t)),
+        None => app.status = "Select a song in the list first".into(),
+    }
+}
+
 fn move_sel(app: &mut App, delta: i32) {
     let (len, state_sel) = match app.focus {
         Focus::Library => (app.library_len(), app.library.selected()),
@@ -339,6 +413,36 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
             }
             return;
         }
+        Popup::Queue(_) => {
+            app.popup = Popup::None;
+            return;
+        }
+        Popup::Pick(p) => {
+            let len = p.items.len();
+            let sel = p.state.selected().unwrap_or(0);
+            match k.code {
+                KeyCode::Esc | KeyCode::Char('q') => app.popup = Popup::None,
+                KeyCode::Up | KeyCode::Char('k') => p.state.select(Some(sel.saturating_sub(1))),
+                KeyCode::Down | KeyCode::Char('j') => p.state.select(Some((sel + 1).min(len - 1))),
+                KeyCode::Enter => {
+                    let (label, id) = p.items[sel].clone();
+                    let Popup::Pick(p) = std::mem::replace(&mut app.popup, Popup::None) else { return };
+                    match p.kind {
+                        PickKind::Device => spawn(tx, s, move |s| async move {
+                            api::transfer(&s, &id).await?;
+                            Ok(Msg::Info(format!("Playing on {label}")))
+                        }),
+                        PickKind::AddToPlaylist(uri) => spawn(tx, s, move |s| async move {
+                            let pid = PlaylistId::from_id(id)?;
+                            api::add_to_playlist(&s, pid, &uri).await?;
+                            Ok(Msg::Info(format!("Added to {label}")))
+                        }),
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         Popup::None => {}
     }
 
@@ -366,6 +470,32 @@ fn on_key(app: &mut App, k: KeyEvent, tx: &UnboundedSender<Msg>, s: &Client) {
         },
         KeyCode::Char(c @ (' ' | 'n' | 'b' | '+' | '-' | 's' | 'l' | 'h')) => control(app, tx, s, c),
         KeyCode::Char('=') => control(app, tx, s, '+'),
+        KeyCode::Char('a') => with_selected(app, tx, s, |s, t| async move {
+            api::add_to_queue(&s, &t.uri).await?;
+            Ok(Msg::Info(format!("Added to queue: {}", t.name)))
+        }),
+        KeyCode::Char('f') => with_selected(app, tx, s, |s, t| async move {
+            let liked = api::toggle_like(&s, &t.uri).await?;
+            Ok(Msg::Info(format!("{} {}", if liked { "Liked" } else { "Removed like:" }, t.name)))
+        }),
+        KeyCode::Char('u') => {
+            app.status = "Loading queue...".into();
+            spawn(tx, s, |s| async move { Ok(Msg::Queue(api::queue(&s).await?)) });
+        }
+        KeyCode::Char('d') => {
+            app.status = "Looking for devices...".into();
+            spawn(tx, s, |s| async move { Ok(Msg::Devices(api::devices(&s).await?)) });
+        }
+        KeyCode::Char('p') => {
+            let Some(t) = selected_track(app) else { return };
+            let items = app.playlists.iter().map(|p| (p.name.clone(), p.id.id().to_string())).collect();
+            app.popup = Popup::Pick(Picker {
+                title: format!("Add \"{}\" to playlist", t.name),
+                kind: PickKind::AddToPlaylist(t.uri),
+                items,
+                state: ListState::default().with_selected(Some(0)),
+            });
+        }
         _ => {}
     }
 }

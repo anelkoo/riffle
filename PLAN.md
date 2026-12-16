@@ -114,6 +114,8 @@ Owner first: create an app at developer.spotify.com, redirect URI `http://127.0.
 **Check:** use it for a full day instead of the real app. Note anything that annoys you.
 
 ### Phase 4: Extras (1 to 2 weeks)
+Done 2026-12-16: queue (`a`, `u`), like (`f`), add to playlist (`p`), device picker (`d`), Recently Played, Top Tracks. Media keys and notifications are handled by the Spotify app itself while Riffle remote-controls it.
+
 1. Playlists: create, rename, add and remove tracks.
 2. Like and unlike songs and albums.
 3. Recently played and top tracks/artists (4 weeks, 6 months, all time).

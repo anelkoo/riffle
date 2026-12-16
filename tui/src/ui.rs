@@ -1,6 +1,6 @@
 //! Drawing. Layout: header, library | tracks, now-playing bar, status line.
 
-use crate::app::{App, Focus, Popup};
+use crate::app::{App, FIXED_ROWS, Focus, Popup};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -43,15 +43,48 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let status_line = Line::from(vec![
         Span::styled(app.status.clone(), Style::new().fg(if app.status.starts_with('!') { Color::Red } else { DIM })),
     ]);
-    let keys = Line::from(" / search  space pause  n/b next/prev  ? help  q quit ").fg(DIM).alignment(Alignment::Right);
+    let keys = Line::from(" / search  space pause  n/b next/prev  a queue  f like  d device  ? help  q quit ").fg(DIM).alignment(Alignment::Right);
     f.render_widget(Paragraph::new(status_line), status);
     f.render_widget(Paragraph::new(keys), status);
 
     match &app.popup {
         Popup::Search(text) => draw_search(f, text),
         Popup::Help => draw_help(f),
-        Popup::None => {}
+        Popup::Queue(q) => draw_queue(f, q),
+        Popup::None | Popup::Pick(_) => {}
     }
+    if let Popup::Pick(p) = &mut app.popup {
+        let area = centered(f.area(), 60, (p.items.len() as u16 + 2).min(20));
+        f.render_widget(Clear, area);
+        let list = List::new(p.items.iter().map(|(label, _)| ListItem::new(label.clone())))
+            .block(pane(&p.title, true))
+            .highlight_style(highlight(true))
+            .highlight_symbol("▌");
+        f.render_stateful_widget(list, area, &mut p.state);
+    }
+}
+
+fn draw_queue(f: &mut Frame, q: &[riffle_core::api::Track]) {
+    let mut lines: Vec<Line> = q
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(i, t)| {
+            Line::from(vec![
+                Span::styled(format!(" {:>2}  ", i + 1), Style::new().fg(DIM)),
+                Span::raw(t.name.clone()),
+                Span::styled(format!("  {}", t.artists), Style::new().fg(DIM)),
+            ])
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push(Line::from(" Queue is empty").fg(DIM));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(" Press any key to close").fg(DIM));
+    let area = centered(f.area(), 70, lines.len() as u16 + 2);
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(lines).block(pane("Up next", true)), area);
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -67,10 +100,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_library(f: &mut Frame, app: &mut App, area: Rect) {
     app.library_area = area;
-    let mut items = vec![ListItem::new(Line::from(vec![
-        Span::styled("♥ ", Style::new().fg(Color::Magenta)),
-        Span::raw("Liked Songs"),
-    ]))];
+    let mut items: Vec<ListItem> = FIXED_ROWS
+        .iter()
+        .map(|(icon, name)| ListItem::new(Line::from(vec![Span::styled(*icon, Style::new().fg(Color::Magenta)), Span::raw(*name)])))
+        .collect();
     items.extend(app.playlists.iter().map(|p| {
         ListItem::new(Line::from(vec![
             Span::styled("♪ ", Style::new().fg(DIM)),
@@ -194,6 +227,11 @@ fn draw_help(f: &mut Frame) {
         ("h  l", "back / forward 10 s"),
         ("+  -", "volume"),
         ("s", "shuffle on/off"),
+        ("a", "add song to queue"),
+        ("u", "show queue (up next)"),
+        ("f", "like / unlike song"),
+        ("p", "add song to a playlist"),
+        ("d", "choose device (PC, phone...)"),
         ("/", "search"),
         ("g  G", "top / bottom"),
         ("q", "quit"),
