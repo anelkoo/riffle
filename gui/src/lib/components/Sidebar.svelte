@@ -8,10 +8,14 @@
     onselect: (l: ListRef) => void;
     onsearch: (text: string) => void;
     onnewplaylist: () => void;
+    ondropsong?: (playlistId: string, uri: string) => void;
   };
 
-  let { user, playlists, selected, onselect, onsearch, onnewplaylist }: Props = $props();
+  let { user, playlists, selected, onselect, onsearch, onnewplaylist, ondropsong }: Props = $props();
   let query = $state("");
+  let dragOverId = $state<string | null>(null);
+
+  const DRAG_TYPE = "application/x-riffle-uri";
 
   const libraryItems: { ref: ListRef; icon: "liked" | "recent" | "top" }[] = [
     { ref: { kind: "liked", label: "Liked Songs" }, icon: "liked" },
@@ -28,6 +32,32 @@
     if (e.key !== "Enter") return;
     const text = query.trim();
     if (text) onsearch(text);
+  }
+
+  function hasSongUri(dt: DataTransfer | null): boolean {
+    return dt?.types.includes(DRAG_TYPE) ?? false;
+  }
+
+  function handleDragOver(e: DragEvent, playlistId: string) {
+    if (!hasSongUri(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    dragOverId = playlistId;
+  }
+
+  function handleDragLeave(e: DragEvent, playlistId: string) {
+    // Ignore dragleave events fired when moving into child elements inside the row.
+    const next = e.relatedTarget as Node | null;
+    if (next && (e.currentTarget as HTMLElement).contains(next)) return;
+    if (dragOverId === playlistId) dragOverId = null;
+  }
+
+  function handleDrop(e: DragEvent, playlistId: string) {
+    dragOverId = null;
+    if (!hasSongUri(e.dataTransfer)) return;
+    e.preventDefault();
+    const uri = e.dataTransfer?.getData(DRAG_TYPE);
+    if (uri) ondropsong?.(playlistId, uri);
   }
 </script>
 
@@ -99,8 +129,12 @@
           type="button"
           class="row playlist-row"
           class:active
+          class:drag-over={dragOverId === p.id}
           aria-current={active ? "page" : undefined}
           onclick={() => onselect({ kind: "playlist", arg: p.id, label: p.name })}
+          ondragover={(e) => handleDragOver(e, p.id)}
+          ondragleave={(e) => handleDragLeave(e, p.id)}
+          ondrop={(e) => handleDrop(e, p.id)}
         >
           {#if p.image}
             <img class="cover" src={p.image} alt="" />
@@ -327,6 +361,11 @@
 
   .playlist-row {
     padding: 6px 8px;
+  }
+
+  .playlist-row.drag-over {
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
 
   .cover {

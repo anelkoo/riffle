@@ -3633,6 +3633,7 @@ dependencies = [
  "futures",
  "rspotify",
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "webbrowser",

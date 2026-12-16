@@ -131,7 +131,7 @@ Done 2026-12-16: queue (`a`, `u`), like (`f`), add to playlist (`p`), device pic
 **Check:** media keys on the keyboard work, and the Windows media overlay shows the song.
 
 ### Phase 5: GUI (4 to 8 weeks)
-First version done 2026-12-16: Tauri 2 + SvelteKit, sidebar with search and playlists, song table with filter and context menu, player bar with seek and volume, queue, devices, add to playlist, new playlist. Still open: drag and drop, tray icon, light mode.
+First version done 2026-12-16: Tauri 2 + SvelteKit, sidebar with search and playlists, song table with filter and context menu, player bar with seek and volume, queue, devices, add to playlist, new playlist. Later the same day: drag songs onto playlists, tray icon (play/pause, next, previous, show, quit), light mode following the OS, keyboard shortcuts (Space, Ctrl+←/→, Ctrl+↑/↓, s, r, /, Ctrl+K, Ctrl+F).
 
 1. Tauri 2 app in `gui/`, Svelte 5 + TypeScript + Vite.
 2. `src-tauri`: start `riffle-core`, expose each `Command` as a Tauri command, forward `Event`s to the front end.
@@ -145,7 +145,7 @@ First version done 2026-12-16: Tauri 2 + SvelteKit, sidebar with search and play
 **Check:** everything from the TUI works in the GUI.
 
 ### Phase 6: Quality and release (1 week, then ongoing)
-CI (fmt, clippy, tests on 3 OSes, svelte-check) and release workflow (installers + TUI binaries on tag `v*`) added 2026-12-16. Unit tests still to write.
+CI (fmt, clippy, tests on 3 OSes, svelte-check) and release workflow (installers + TUI binaries on tag `v*`) added 2026-12-16. First unit tests in core/tests/model.rs (track mapping, config).
 
 1. Tests: unit tests for `queue.rs`, `config.rs`, paging; API tests with recorded responses (`wiremock`).
 2. GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` on Windows, Linux and macOS.

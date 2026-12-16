@@ -17,6 +17,8 @@ npm run tauri build    # installer in target/release/bundle
 
 It uses the same login and config as the terminal app, so run `riffle-tui setup <client-id>` once first.
 
+Shortcuts: Space play/pause, Ctrl+← / → previous/next, Ctrl+↑ / ↓ volume, s shuffle, r repeat, / or Ctrl+K search, Ctrl+F filter. Drag songs onto a playlist in the sidebar to add them. Riffle also sits in the system tray.
+
 ## Build
 
 ```

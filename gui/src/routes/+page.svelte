@@ -102,12 +102,34 @@
     };
   });
 
-  // Space toggles play/pause unless typing in a field.
+  const focusInput = (placeholder: string) =>
+    document.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)?.focus();
+
+  // Keyboard shortcuts, same idea as the terminal app. Ignored while typing,
+  // except the Ctrl shortcuts that jump into a text field.
   function onkey(e: KeyboardEvent) {
-    const t = e.target as HTMLElement;
-    if (e.code === "Space" && !["INPUT", "TEXTAREA"].includes(t.tagName) && now) {
+    const typing = ["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName);
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key.toLowerCase() === "k") return (e.preventDefault(), focusInput("Search songs"));
+    if (ctrl && e.key.toLowerCase() === "f") return (e.preventDefault(), focusInput("Filter"));
+    if (typing) return;
+    if (e.key === "/") return (e.preventDefault(), focusInput("Search songs"));
+    if (!now) return;
+    const vol = now.volume ?? 50;
+    const keys: Record<string, () => void> = {
+      " ": () => control(now!.is_playing ? "pause" : "resume"),
+      ArrowRight: () => control("next"),
+      ArrowLeft: () => control("previous"),
+      ArrowUp: () => control("volume", Math.min(100, vol + 10)),
+      ArrowDown: () => control("volume", Math.max(0, vol - 10)),
+      s: () => control("shuffle", now!.shuffle ? 0 : 1),
+      r: () => control("repeat", now!.repeat === "context" ? 1 : now!.repeat === "track" ? 2 : 0),
+    };
+    // Arrows need Ctrl so they still scroll lists; letters and Space work alone.
+    const action = e.key.startsWith("Arrow") ? (ctrl ? keys[e.key] : undefined) : !ctrl ? keys[e.key] : undefined;
+    if (action) {
       e.preventDefault();
-      control(now.is_playing ? "pause" : "resume");
+      action();
     }
   }
 </script>
@@ -129,6 +151,10 @@
       onselect={open}
       onsearch={(q) => open({ kind: "search", arg: q, label: `Search: ${q}` })}
       onnewplaylist={() => (newPlaylist = "")}
+      ondropsong={(id, uri) => {
+        const p = playlists.find((p) => p.id === id);
+        run(api.addToPlaylist(id, uri), `Added to ${p?.name ?? "playlist"}`);
+      }}
     />
     <main>
       <TrackList

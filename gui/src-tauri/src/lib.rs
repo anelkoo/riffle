@@ -6,6 +6,11 @@ use riffle_core::{Client, RepeatState, auth, config::Config};
 use rspotify::model::{AlbumId, PlayContextId, PlaylistId};
 use rspotify::prelude::Id;
 use serde::Serialize;
+use tauri::{
+    Manager,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 use tokio::sync::OnceCell;
 
 /// Logged-in Spotify client, created on first use.
@@ -201,10 +206,85 @@ async fn transfer(id: String) -> Res<()> {
     api::transfer(client().await?, &id).await.map_err(err)
 }
 
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+async fn tray_action(id: &'static str) {
+    // Tray actions have no UI surface to report errors to.
+    let Ok(s) = client().await else { return };
+    match id {
+        "play_pause" => {
+            if let Ok(np) = api::now_playing(s).await {
+                let is_playing = np.is_some_and(|n| n.is_playing);
+                let _ = api::toggle_pause(s, is_playing).await;
+            }
+        }
+        "next" => {
+            let _ = api::next(s).await;
+        }
+        "previous" => {
+            let _ = api::previous(s).await;
+        }
+        _ => {}
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let play_pause = MenuItem::with_id(app, "play_pause", "Play / Pause", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
+    let previous = MenuItem::with_id(app, "previous", "Previous", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let show = MenuItem::with_id(app, "show", "Show Riffle", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&play_pause, &next, &previous, &sep, &show, &quit])?;
+
+    let mut tray = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("Riffle")
+        // Left-click restores the window instead of opening the menu.
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let action = match event.id.as_ref() {
+                "play_pause" => "play_pause",
+                "next" => "next",
+                "previous" => "previous",
+                "show" => return show_main(app),
+                "quit" => return app.exit(0),
+                _ => return,
+            };
+            tauri::async_runtime::spawn(tray_action(action));
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            setup_tray(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             me,
             playlists,

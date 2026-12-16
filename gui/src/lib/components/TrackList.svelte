@@ -131,6 +131,39 @@
     menu = null;
     fn();
   }
+
+  const DRAG_TYPE = "application/x-riffle-uri";
+
+  function handleDragStart(e: DragEvent, track: Track) {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    dt.setData(DRAG_TYPE, track.uri);
+    dt.setData("text/plain", `${track.name} - ${track.artists}`);
+    dt.effectAllowed = "copy";
+
+    // Render an off-screen pill so the browser snapshots it for the drag preview, then remove it.
+    const pill = document.createElement("div");
+    pill.textContent = track.name;
+    Object.assign(pill.style, {
+      position: "fixed",
+      top: "-1000px",
+      left: "-1000px",
+      maxWidth: "240px",
+      padding: "6px 12px",
+      borderRadius: "999px",
+      background: "var(--surface-2)",
+      color: "var(--text)",
+      border: "1px solid var(--accent)",
+      font: "600 12px/1.2 var(--font)",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      pointerEvents: "none",
+    });
+    document.body.appendChild(pill);
+    dt.setDragImage(pill, 12, 14);
+    requestAnimationFrame(() => pill.remove());
+  }
 </script>
 
 <div class="tracklist" bind:this={rootEl}>
@@ -228,6 +261,8 @@
                 class:current={isCurrent}
                 class:menu-open={menu?.index === row.index}
                 tabindex="0"
+                draggable="true"
+                ondragstart={(e) => handleDragStart(e, t)}
                 ondblclick={() => onplay(row.index)}
                 onkeydown={(e) => handleRowKeyDown(e, row)}
                 oncontextmenu={(e) => handleContextMenu(e, row)}
@@ -246,7 +281,7 @@
                 <td class="col-title">
                   <div class="title-cell">
                     {#if t.image}
-                      <img class="cover" src={t.image} alt="" width="40" height="40" loading="lazy" decoding="async" />
+                      <img class="cover" src={t.image} alt="" width="40" height="40" loading="lazy" decoding="async" draggable="false" />
                     {:else}
                       <div class="cover placeholder" aria-hidden="true">
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">

@@ -399,7 +399,7 @@
     width: 36px;
     height: 36px;
     border-radius: 999px;
-    background: #ffffff;
+    background: var(--text);
     color: var(--bg);
     transition: transform 120ms ease, opacity 120ms ease;
   }
