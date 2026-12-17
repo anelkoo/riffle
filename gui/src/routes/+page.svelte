@@ -52,9 +52,19 @@
     loading = false;
   }
 
+  // Spotify reports the old volume/position for a few seconds after a change.
+  // Until then keep what the user set, so the sliders do not jump back.
+  let holdUntil = { volume: 0, seek: 0 };
+
   async function refreshNow() {
     try {
-      now = await api.nowPlaying();
+      const fresh = await api.nowPlaying();
+      const t = Date.now();
+      if (fresh && now) {
+        if (t < holdUntil.volume) fresh.volume = now.volume;
+        if (t < holdUntil.seek && fresh.track?.uri === now.track?.uri) fresh.progress_ms = now.progress_ms;
+      }
+      now = fresh;
     } catch {
       /* keep the last state; the next poll tries again */
     }
@@ -73,6 +83,7 @@
       if (action === "resume") now.is_playing = true;
       if (action === "volume") now.volume = value ?? now.volume;
       if (action === "seek") now.progress_ms = value ?? now.progress_ms;
+      if (action === "volume" || action === "seek") holdUntil[action] = Date.now() + 4000;
       if (action === "shuffle") now.shuffle = value === 1;
     }
     await run(api.control(action, value));
