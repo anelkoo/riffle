@@ -81,6 +81,11 @@
 
   onMount(() => {
     (async () => {
+      // Opened in a normal browser (e.g. localhost:1420) instead of the app window.
+      if (!("__TAURI_INTERNALS__" in window)) {
+        fatal = "browser";
+        return;
+      }
       try {
         user = await api.me();
       } catch (e) {
@@ -138,9 +143,17 @@
 
 {#if fatal}
   <main class="fatal">
-    <h1>Riffle can't start</h1>
-    <p>{fatal}</p>
-    <p class="dim">Run <code>riffle-tui setup &lt;client-id&gt;</code> in a terminal once, then open Riffle again.</p>
+    {#if fatal === "browser"}
+      <h1>Open Riffle in its own window</h1>
+      <p>This page only works inside the Riffle app, not in a web browser.</p>
+      <p class="dim">Start it with <code>npm run tauri dev</code> in the <code>gui</code> folder, then use the window that opens.</p>
+    {:else}
+      <h1>Riffle can't start</h1>
+      <p>{fatal}</p>
+      {#if fatal.includes("client_id")}
+        <p class="dim">Run <code>riffle-tui setup &lt;client-id&gt;</code> in a terminal once, then open Riffle again.</p>
+      {/if}
+    {/if}
   </main>
 {:else}
   <div class="app">
